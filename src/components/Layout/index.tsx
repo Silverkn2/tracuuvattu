@@ -1,0 +1,75 @@
+"use client";
+
+import React, { useEffect } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import Link from "next/link";
+import { useAuth } from "@/lib/AuthContext";
+import styles from "./layout.module.css";
+import { LayoutDashboard, Search, Package, UploadCloud, LogOut, Zap } from "lucide-react";
+
+export default function AppLayout({ children, title = "Bảng điều khiển" }: { children: React.ReactNode, title?: string }) {
+  const { user, loading, logout } = useAuth();
+  const router = useRouter();
+  const pathname = usePathname();
+
+  useEffect(() => {
+    if (!loading && !user) {
+      router.push("/login");
+    }
+  }, [user, loading, router]);
+
+  if (loading || !user) {
+    return <div style={{ height: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>Đang tải...</div>;
+  }
+
+  const navItems = [
+    { name: "Tra cứu vật tư", path: "/dashboard/search", icon: <Search size={20} />, roles: ["Admin", "User"] },
+    { name: "Danh mục vật tư", path: "/dashboard/materials", icon: <Package size={20} />, roles: ["Admin"] },
+    { name: "Nhập dữ liệu Excel", path: "/dashboard/import", icon: <UploadCloud size={20} />, roles: ["Admin"] },
+    { name: "Tổng quan", path: "/dashboard", icon: <LayoutDashboard size={20} />, roles: ["Admin", "User"] },
+  ];
+
+  return (
+    <div className={styles.container}>
+      <aside className={styles.sidebar}>
+        <div className={styles.logoArea}>
+          <Zap size={24} fill="#fbbf24" color="#fbbf24" />
+          <span>Tuyên Quang Hydro</span>
+        </div>
+        <nav className={styles.nav}>
+          {navItems.map((item) => {
+            if (!item.roles.includes(user.role)) return null;
+            const isActive = pathname === item.path;
+            return (
+              <Link 
+                key={item.path} 
+                href={item.path} 
+                className={`${styles.navItem} ${isActive ? styles.active : ""}`}
+              >
+                {item.icon}
+                {item.name}
+              </Link>
+            );
+          })}
+        </nav>
+      </aside>
+      
+      <main className={styles.main}>
+        <header className={styles.header}>
+          <div className={styles.headerTitle}>{title}</div>
+          <div className={styles.userInfo}>
+            <span className={styles.userRole}>{user.role}</span>
+            <span style={{ fontWeight: 500, color: "#475569" }}>{user.username}</span>
+            <button className={styles.logoutBtn} onClick={logout}>
+              <LogOut size={18} />
+              Thoát
+            </button>
+          </div>
+        </header>
+        <div className={styles.content}>
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}

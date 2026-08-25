@@ -1,0 +1,136 @@
+import { NextResponse } from 'next/server';
+import { PrismaClient } from '@prisma/client';
+import { verifyToken } from '@/lib/auth';
+
+const prisma = new PrismaClient();
+
+function normalizeText(text: string | null) {
+  if (!text) return "";
+  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
+export async function GET(request: Request, { params }: { params: { id: string } }) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
+    }
+    const token = authHeader.split(' ')[1];
+    const decoded = verifyToken(token);
+    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+
+    const material = await prisma.material.findUnique({
+      where: { id: parseInt(params.id), is_deleted: false }
+    });
+
+    if (!material) {
+      return NextResponse.json({ detail: 'Material not found' }, { status: 404 });
+    }
+
+    return NextResponse.json(material);
+  } catch (error) {
+    console.error('Error fetching material:', error);
+    return NextResponse.json({ detail: 'Internal server error' }, { status: 500 });
+  }
+}
+
+export async function PUT(request: Request, { params }: { params: { id: string } }) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
+    }
+    const token = authHeader.split(' ')[1];
+    const decoded = verifyToken(token);
+    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+
+    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
+    if (!user || user.role !== 'Admin') {
+      return NextResponse.json({ detail: 'Admin access required' }, { status: 403 });
+    }
+
+    const materialId = parseInt(params.id);
+    const existing = await prisma.material.findUnique({
+      where: { id: materialId, is_deleted: false }
+    });
+
+    if (!existing) {
+      return NextResponse.json({ detail: 'Material not found' }, { status: 404 });
+    }
+
+    const data = await request.json();
+    if (data.ten_vat_tu !== undefined) {
+      data.ten_vat_tu_chuan_hoa = normalizeText(data.ten_vat_tu);
+    }
+    if (data.thong_so !== undefined) {
+      data.thong_so_chuan_hoa = normalizeText(data.thong_so);
+    }
+    data.nguoi_cap_nhat = user.username;
+
+    const updated = await prisma.material.update({
+      where: { id: materialId },
+      data
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        user_id: user.id,
+        action: "UPDATE",
+        table_name: "materials",
+        record_id: updated.id,
+        old_values: JSON.stringify(existing),
+        new_values: JSON.stringify(data)
+      }
+    });
+
+    return NextResponse.json(updated);
+  } catch (error) {
+    console.error('Error updating material:', error);
+    return NextResponse.json({ detail: 'Internal server error' }, { status: 500 });
+  }
+}
+
+export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+  try {
+    const authHeader = request.headers.get('Authorization');
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
+    }
+    const token = authHeader.split(' ')[1];
+    const decoded = verifyToken(token);
+    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+
+    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
+    if (!user || user.role !== 'Admin') {
+      return NextResponse.json({ detail: 'Admin access required' }, { status: 403 });
+    }
+
+    const materialId = parseInt(params.id);
+    const existing = await prisma.material.findUnique({
+      where: { id: materialId }
+    });
+
+    if (!existing) {
+      return NextResponse.json({ detail: 'Material not found' }, { status: 404 });
+    }
+
+    await prisma.material.update({
+      where: { id: materialId },
+      data: { is_deleted: true, nguoi_cap_nhat: user.username }
+    });
+
+    await prisma.auditLog.create({
+      data: {
+        user_id: user.id,
+        action: "SOFT_DELETE",
+        table_name: "materials",
+        record_id: materialId
+      }
+    });
+
+    return NextResponse.json({ message: 'Material soft deleted successfully' });
+  } catch (error) {
+    console.error('Error deleting material:', error);
+    return NextResponse.json({ detail: 'Internal server error' }, { status: 500 });
+  }
+}

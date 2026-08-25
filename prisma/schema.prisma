@@ -1,0 +1,109 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            Int      @id @default(autoincrement())
+  username      String   @unique
+  password_hash String
+  role          String   @default("User")
+  is_active     Boolean?  @default(true)
+  created_at    DateTime? @default(now())
+
+  @@map("users")
+}
+
+model Material {
+  id                   Int       @id @default(autoincrement())
+  ma_vat_tu            String?
+  ten_vat_tu           String?
+  ten_vat_tu_chuan_hoa String?
+  thong_so             String?
+  thong_so_chuan_hoa   String?
+  don_vi_tinh          String?
+  so_luong             Float?    @default(0.0)
+  don_gia              Float?    @default(0.0)
+  thanh_tien           Float?    @default(0.0)
+
+  hang_san_xuat        String?
+  model                String?
+  xuat_xu              String?
+  nha_cung_cap         String?
+  nhom_vat_tu          String?
+  loai_vat_tu          String?
+  thiet_bi_su_dung     String?
+
+  vi_tri_kho           String?
+  day                  String?
+  ke                   String?
+  tang                 String?
+  o                    String?
+
+  so_lo                String?
+  so_serial            String?
+  ngay_nhap_kho        DateTime?
+  han_bao_hanh         DateTime?
+  tinh_trang           String?
+  ghi_chu              String?
+
+  hinh_anh             String?
+  tai_lieu             String?
+
+  nguon_du_lieu        String?
+  file_nguon           String?
+  sheet_nguon          String?
+  dong_nguon           Int?
+
+  ngay_tao             DateTime? @default(now())
+  ngay_cap_nhat        DateTime? @updatedAt
+  nguoi_tao            String?
+  nguoi_cap_nhat       String?
+  is_deleted           Boolean?  @default(false)
+
+  @@index([ma_vat_tu])
+  @@index([ten_vat_tu])
+  @@index([ten_vat_tu_chuan_hoa])
+  @@index([hang_san_xuat])
+  @@index([model])
+  @@index([nhom_vat_tu])
+  @@map("materials")
+}
+
+model ImportHistory {
+  id          Int      @id @default(autoincrement())
+  file_name   String?
+  sheet_name  String?
+  imported_at DateTime @default(now())
+  imported_by String?
+  status      String?
+  log         String?
+
+  @@map("import_history")
+}
+
+model AuditLog {
+  id          Int      @id @default(autoincrement())
+  user_id     Int?
+  action      String?
+  table_name  String?
+  record_id   Int?
+  old_values  String?
+  new_values  String?
+  created_at  DateTime @default(now())
+
+  @@map("audit_logs")
+}
+
+model Synonym {
+  id            Int    @id @default(autoincrement())
+  keyword       String @unique
+  synonyms_list String?
+  priority      Int    @default(1)
+
+  @@map("synonyms")
+}
