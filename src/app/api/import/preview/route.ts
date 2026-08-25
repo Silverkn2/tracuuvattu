@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/auth';
 import { supabase } from '@/lib/supabase';
-import { v4 as uuidv4 } from 'uuid';
 import * as xlsx from 'xlsx';
+
+const uuidv4 = () => crypto.randomUUID();
 
 export async function POST(request: Request) {
   try {
