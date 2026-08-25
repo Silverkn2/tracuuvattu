@@ -9,8 +9,9 @@ function normalizeText(text: string | null) {
   return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
 }
 
-export async function GET(request: Request, { params }: { params: { id: string } }) {
+export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
+    const params = await context.params;
     const authHeader = request.headers.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
@@ -19,8 +20,9 @@ export async function GET(request: Request, { params }: { params: { id: string }
     const decoded = verifyToken(token);
     if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
 
+    const materialId = parseInt(params.id);
     const material = await prisma.material.findUnique({
-      where: { id: parseInt(params.id), is_deleted: false }
+      where: { id: materialId, is_deleted: false }
     });
 
     if (!material) {
@@ -34,8 +36,9 @@ export async function GET(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function PUT(request: Request, { params }: { params: { id: string } }) {
+export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
+    const params = await context.params;
     const authHeader = request.headers.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
@@ -50,22 +53,19 @@ export async function PUT(request: Request, { params }: { params: { id: string }
     }
 
     const materialId = parseInt(params.id);
-    const existing = await prisma.material.findUnique({
+    const material = await prisma.material.findUnique({
       where: { id: materialId, is_deleted: false }
     });
-
-    if (!existing) {
+    if (!material) {
       return NextResponse.json({ detail: 'Material not found' }, { status: 404 });
     }
 
     const data = await request.json();
-    if (data.ten_vat_tu !== undefined) {
-      data.ten_vat_tu_chuan_hoa = normalizeText(data.ten_vat_tu);
-    }
-    if (data.thong_so !== undefined) {
-      data.thong_so_chuan_hoa = normalizeText(data.thong_so);
-    }
+    data.ten_vat_tu_chuan_hoa = normalizeText(data.ten_vat_tu || "");
+    data.thong_so_chuan_hoa = normalizeText(data.thong_so || "");
     data.nguoi_cap_nhat = user.username;
+
+    const oldValues = JSON.stringify(material);
 
     const updated = await prisma.material.update({
       where: { id: materialId },
@@ -77,8 +77,8 @@ export async function PUT(request: Request, { params }: { params: { id: string }
         user_id: user.id,
         action: "UPDATE",
         table_name: "materials",
-        record_id: updated.id,
-        old_values: JSON.stringify(existing),
+        record_id: material.id,
+        old_values: oldValues,
         new_values: JSON.stringify(data)
       }
     });
@@ -90,8 +90,9 @@ export async function PUT(request: Request, { params }: { params: { id: string }
   }
 }
 
-export async function DELETE(request: Request, { params }: { params: { id: string } }) {
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
+    const params = await context.params;
     const authHeader = request.headers.get('Authorization');
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
@@ -106,11 +107,10 @@ export async function DELETE(request: Request, { params }: { params: { id: strin
     }
 
     const materialId = parseInt(params.id);
-    const existing = await prisma.material.findUnique({
-      where: { id: materialId }
+    const material = await prisma.material.findUnique({
+      where: { id: materialId, is_deleted: false }
     });
-
-    if (!existing) {
+    if (!material) {
       return NextResponse.json({ detail: 'Material not found' }, { status: 404 });
     }
 
