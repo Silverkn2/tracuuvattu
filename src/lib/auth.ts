@@ -1,9 +1,9 @@
-import jwt from 'jsonwebtoken';
+import jwt, { SignOptions } from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 
 const SECRET_KEY = process.env.SECRET_KEY || 'your-secret-key-for-jwt';
 
-export function createToken(payload: object, expiresIn: string = '1d'): string {
+export function createToken(payload: object, expiresIn: SignOptions['expiresIn'] = '1d'): string {
   return jwt.sign(payload, SECRET_KEY, { expiresIn });
 }
 

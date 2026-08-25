@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/auth';
-import { bucket } from '@/lib/firebase-admin';
+import { supabase } from '@/lib/supabase';
 import * as xlsx from 'xlsx';
 
 export async function POST(request: Request) {
@@ -20,15 +20,13 @@ export async function POST(request: Request) {
     const mapping = formData.get('mapping') as string;
 
     const storagePath = `tmp_uploads/${fileId}_${filename}`;
-    const fileRef = bucket.file(storagePath);
     
     let fileBuffer: Buffer;
-    try {
-      const [contents] = await fileRef.download();
-      fileBuffer = contents;
-    } catch (e) {
+    const { data, error } = await supabase.storage.from('images').download(storagePath);
+    if (error || !data) {
       return NextResponse.json({ detail: 'Không tìm thấy file đã tải lên' }, { status: 404 });
     }
+    fileBuffer = Buffer.from(await data.arrayBuffer());
 
     const mappingDict = JSON.parse(mapping);
     const workbook = xlsx.read(fileBuffer, { type: 'buffer' });
