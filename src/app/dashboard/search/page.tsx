@@ -4,8 +4,9 @@ import { useState, useEffect } from "react";
 import AppLayout from "@/components/Layout";
 import MaterialModal from "@/components/MaterialModal";
 import AdvancedFilter, { FilterRule } from "@/components/AdvancedFilter";
+import BarcodeScanner from "@/components/BarcodeScanner";
 import api from "@/lib/api";
-import { Search as SearchIcon } from "lucide-react";
+import { Search as SearchIcon, Camera } from "lucide-react";
 import styles from "./search.module.css";
 
 interface Material {
@@ -25,17 +26,19 @@ export default function SearchPage() {
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
   const [selectedMaterial, setSelectedMaterial] = useState<Material | null>(null);
+  const [isScanning, setIsScanning] = useState(false);
   
   const [advancedFilters, setAdvancedFilters] = useState<FilterRule[]>([]);
 
-  const handleSearch = async (e?: React.FormEvent) => {
+  const handleSearch = async (e?: React.FormEvent, customQuery?: string) => {
     if (e) e.preventDefault();
-    if (!query.trim() && advancedFilters.length === 0) return;
+    const searchQuery = customQuery !== undefined ? customQuery : query;
+    if (!searchQuery.trim() && advancedFilters.length === 0) return;
     
     setLoading(true);
     setSearched(true);
     try {
-      let url = `/materials/?q=${encodeURIComponent(query)}&page=1&size=50`;
+      let url = `/materials/?q=${encodeURIComponent(searchQuery)}&page=1&size=50`;
       if (advancedFilters.length > 0) {
         url += `&advanced_filters=${encodeURIComponent(JSON.stringify(advancedFilters))}`;
       }
@@ -62,6 +65,14 @@ export default function SearchPage() {
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
+            <button 
+              type="button" 
+              className={styles.scanBtn}
+              onClick={() => setIsScanning(true)}
+              title="Quét mã QR/Barcode"
+            >
+              <Camera size={20} />
+            </button>
           </div>
           <div className={styles.filtersArea}>
             <button type="submit" className={styles.searchBtn} disabled={loading}>
@@ -69,6 +80,17 @@ export default function SearchPage() {
             </button>
           </div>
         </form>
+
+        {isScanning && (
+          <BarcodeScanner 
+            onScan={(text) => {
+              setQuery(text);
+              setIsScanning(false);
+              handleSearch(undefined, text);
+            }} 
+            onClose={() => setIsScanning(false)} 
+          />
+        )}
 
         <AdvancedFilter 
           onApply={(filters) => {

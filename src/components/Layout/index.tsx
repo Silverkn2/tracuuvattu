@@ -11,12 +11,18 @@ export default function AppLayout({ children, title = "Bảng điều khiển" }
   const { user, loading, logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
+  const [sidebarOpen, setSidebarOpen] = React.useState(false);
 
   useEffect(() => {
     if (!loading && !user) {
       router.push("/login");
     }
   }, [user, loading, router]);
+
+  // Đóng menu trên mobile mỗi khi chuyển trang
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [pathname]);
 
   if (loading || !user) {
     return <div style={{ height: "100vh", display: "flex", alignItems: "center", justifyContent: "center" }}>Đang tải...</div>;
@@ -31,7 +37,19 @@ export default function AppLayout({ children, title = "Bảng điều khiển" }
 
   return (
     <div className={styles.container}>
-      <aside className={styles.sidebar}>
+      {/* Nền xám mờ trên mobile khi mở menu */}
+      {sidebarOpen && (
+        <div 
+          style={{
+            position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
+            backgroundColor: 'rgba(0,0,0,0.5)', zIndex: 5
+          }}
+          className={styles.mobileOverlay}
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <aside className={`${styles.sidebar} ${sidebarOpen ? styles.open : ""}`}>
         <div className={styles.logoArea}>
           <Zap size={24} fill="#fbbf24" color="#fbbf24" />
           <span>Tuyên Quang Hydro</span>
@@ -56,13 +74,25 @@ export default function AppLayout({ children, title = "Bảng điều khiển" }
       
       <main className={styles.main}>
         <header className={styles.header}>
-          <div className={styles.headerTitle}>{title}</div>
+          <div style={{ display: "flex", alignItems: "center" }}>
+            <button 
+              className={styles.mobileMenuBtn} 
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+            >
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="3" y1="12" x2="21" y2="12"></line>
+                <line x1="3" y1="6" x2="21" y2="6"></line>
+                <line x1="3" y1="18" x2="21" y2="18"></line>
+              </svg>
+            </button>
+            <div className={styles.headerTitle}>{title}</div>
+          </div>
           <div className={styles.userInfo}>
             <span className={styles.userRole}>{user.role}</span>
-            <span style={{ fontWeight: 500, color: "#475569" }}>{user.username}</span>
+            <span className={styles.userName} style={{ fontWeight: 500, color: "#475569" }}>{user.username}</span>
             <button className={styles.logoutBtn} onClick={logout}>
               <LogOut size={18} />
-              Thoát
+              <span className={styles.logoutText}>Thoát</span>
             </button>
           </div>
         </header>
