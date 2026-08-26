@@ -19,8 +19,22 @@ interface MaterialModalProps {
   onClose: () => void;
 }
 
+import { useAuth } from "@/lib/AuthContext";
+
 export default function MaterialModal({ material, onClose }: MaterialModalProps) {
+  const { user } = useAuth();
+  
   if (!material) return null;
+
+  let hasMaterialsPerm = user?.role === 'Admin';
+  if (!hasMaterialsPerm && user?.role === 'User' && user.permissions) {
+    let perms: string[] = [];
+    if (Array.isArray(user.permissions)) perms = user.permissions;
+    else if (typeof user.permissions === 'string') {
+      try { perms = JSON.parse(user.permissions); } catch(e){}
+    }
+    if (perms.includes('materials')) hasMaterialsPerm = true;
+  }
 
   return (
     <div style={{
@@ -101,7 +115,7 @@ export default function MaterialModal({ material, onClose }: MaterialModalProps)
                   </div>
                 ))}
                 
-                {(!material.hinh_anh || material.hinh_anh.split(',').length < 5) && (
+                {(hasMaterialsPerm && (!material.hinh_anh || material.hinh_anh.split(',').length < 5)) && (
                   <label style={{ 
                     width: "80px", height: "80px", 
                     backgroundColor: "#f8fafc", 

@@ -22,7 +22,10 @@ interface Material {
   hinh_anh?: string;
 }
 
+import { useAuth } from "@/lib/AuthContext";
+
 export default function MaterialsPage() {
+  const { user } = useAuth();
   const [materials, setMaterials] = useState<Material[]>([]);
   const [loading, setLoading] = useState(true);
   const [total, setTotal] = useState(0);
@@ -32,6 +35,19 @@ export default function MaterialsPage() {
   const [selectedMaterial, setSelectedMaterial] = useState<Material | null>(null);
   
   const [advancedFilters, setAdvancedFilters] = useState<FilterRule[]>([]);
+
+  let hasImportPerm = user?.role === 'Admin';
+  let hasMaterialsPerm = user?.role === 'Admin';
+
+  if (user?.role === 'User' && user.permissions) {
+    let perms: string[] = [];
+    if (Array.isArray(user.permissions)) perms = user.permissions;
+    else if (typeof user.permissions === 'string') {
+      try { perms = JSON.parse(user.permissions); } catch(e){}
+    }
+    if (perms.includes('import')) hasImportPerm = true;
+    if (perms.includes('materials')) hasMaterialsPerm = true;
+  }
 
   const fetchMaterials = async () => {
     setLoading(true);
@@ -73,7 +89,8 @@ export default function MaterialsPage() {
         <div className={styles.header}>
           <h2>Quản lý danh sách Vật tư</h2>
           <div className={styles.actions}>
-            <label className={styles.btnSecondary} style={{ cursor: "pointer" }}>
+            {hasMaterialsPerm && (
+              <label className={styles.btnSecondary} style={{ cursor: "pointer" }}>
               <Upload size={16} /> Tải ảnh hàng loạt
               <input 
                 type="file" 
@@ -104,12 +121,17 @@ export default function MaterialsPage() {
                 }}
               />
             </label>
+            )}
+            {hasImportPerm && (
             <button className={styles.btnSecondary} onClick={() => window.location.href = '/dashboard/import'}>
               <Upload size={16} /> Import Excel
             </button>
+            )}
+            {hasMaterialsPerm && (
             <button className={styles.btnPrimary}>
               <Plus size={16} /> Thêm mới
             </button>
+            )}
           </div>
         </div>
 
@@ -168,14 +190,18 @@ export default function MaterialsPage() {
                       <td>{m.so_luong}</td>
                       <td>{m.hang_san_xuat}</td>
                       <td onClick={e => e.stopPropagation()}>
-                        <div className={styles.actionButtons}>
-                          <button className={styles.iconBtnEdit} title="Sửa">
-                            <Edit2 size={16} />
-                          </button>
-                          <button className={styles.iconBtnDelete} title="Xóa" onClick={() => handleDelete(m.id)}>
-                            <Trash2 size={16} />
-                          </button>
-                        </div>
+                        {hasMaterialsPerm ? (
+                          <div className={styles.actionButtons}>
+                            <button className={styles.iconBtnEdit} title="Sửa">
+                              <Edit2 size={16} />
+                            </button>
+                            <button className={styles.iconBtnDelete} title="Xóa" onClick={() => handleDelete(m.id)}>
+                              <Trash2 size={16} />
+                            </button>
+                          </div>
+                        ) : (
+                          <span style={{ color: "#94a3b8", fontSize: "0.875rem" }}>Không có quyền</span>
+                        )}
                       </td>
                     </tr>
                   ))
