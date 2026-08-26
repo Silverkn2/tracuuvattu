@@ -8,6 +8,7 @@ interface User {
   id: number;
   username: string;
   role: string;
+  permissions?: any;
 }
 
 interface AuthContextType {

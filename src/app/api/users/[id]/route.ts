@@ -33,6 +33,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
     if (data.role !== undefined) updateData.role = data.role;
     if (data.is_active !== undefined) updateData.is_active = data.is_active;
+    if (data.permissions !== undefined) updateData.permissions = data.permissions;
     if (data.password) {
       updateData.password_hash = await bcrypt.hash(data.password, 10);
     }
@@ -45,6 +46,7 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
         username: true,
         role: true,
         is_active: true,
+        permissions: true,
         created_at: true
       }
     });

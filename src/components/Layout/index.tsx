@@ -29,11 +29,11 @@ export default function AppLayout({ children, title = "Bảng điều khiển" }
   }
 
   const navItems = [
-    { name: "Tra cứu vật tư", path: "/dashboard/search", icon: <Search size={20} />, roles: ["Admin", "User"] },
-    { name: "Danh mục vật tư", path: "/dashboard/materials", icon: <Package size={20} />, roles: ["Admin"] },
-    { name: "Nhập dữ liệu Excel", path: "/dashboard/import", icon: <UploadCloud size={20} />, roles: ["Admin"] },
-    { name: "Tổng quan", path: "/dashboard", icon: <LayoutDashboard size={20} />, roles: ["Admin", "User"] },
-    { name: "Quản lý tài khoản", path: "/dashboard/users", icon: <Users size={20} />, roles: ["Admin"] },
+    { id: "search", name: "Tra cứu vật tư", path: "/dashboard/search", icon: <Search size={20} />, roles: ["Admin", "User"] },
+    { id: "materials", name: "Danh mục vật tư", path: "/dashboard/materials", icon: <Package size={20} />, roles: ["Admin", "User"] },
+    { id: "import", name: "Nhập dữ liệu Excel", path: "/dashboard/import", icon: <UploadCloud size={20} />, roles: ["Admin", "User"] },
+    { id: "dashboard", name: "Tổng quan", path: "/dashboard", icon: <LayoutDashboard size={20} />, roles: ["Admin", "User"] },
+    { id: "users", name: "Quản lý tài khoản", path: "/dashboard/users", icon: <Users size={20} />, roles: ["Admin"] },
   ];
 
   return (
@@ -58,6 +58,15 @@ export default function AppLayout({ children, title = "Bảng điều khiển" }
         <nav className={styles.nav}>
           {navItems.map((item) => {
             if (!item.roles.includes(user.role)) return null;
+            
+            if (user.role === 'User' && item.id) {
+              let perms: string[] = [];
+              if (Array.isArray(user.permissions)) perms = user.permissions;
+              else if (typeof user.permissions === 'string') {
+                try { perms = JSON.parse(user.permissions); } catch(e){}
+              }
+              if (!perms.includes(item.id)) return null;
+            }
             const isActive = pathname === item.path;
             return (
               <Link 

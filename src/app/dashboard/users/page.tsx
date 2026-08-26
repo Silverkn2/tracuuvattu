@@ -13,8 +13,16 @@ interface User {
   username: string;
   role: string;
   is_active: boolean;
+  permissions?: string[];
   created_at: string;
 }
+
+const AVAILABLE_PERMISSIONS = [
+  { id: "dashboard", label: "Xem tổng quan (Dashboard)" },
+  { id: "search", label: "Tra cứu vật tư (Search)" },
+  { id: "materials", label: "Quản lý danh mục (Materials)" },
+  { id: "import", label: "Nhập dữ liệu Excel (Import)" },
+];
 
 export default function UsersPage() {
   const { user, loading } = useAuth();
@@ -28,6 +36,8 @@ export default function UsersPage() {
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("User");
   const [isActive, setIsActive] = useState(true);
+  const [permissions, setPermissions] = useState<string[]>(["dashboard", "search"]);
+  
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -55,15 +65,29 @@ export default function UsersPage() {
       setPassword(""); // Don't show password
       setRole(u.role);
       setIsActive(u.is_active);
+      
+      let p = [];
+      if (Array.isArray(u.permissions)) p = u.permissions;
+      else if (typeof u.permissions === 'string') {
+        try { p = JSON.parse(u.permissions); } catch (e) {}
+      }
+      setPermissions(p.length > 0 ? p : ["dashboard", "search"]);
     } else {
       setEditingUser(null);
       setUsername("");
       setPassword("");
       setRole("User");
       setIsActive(true);
+      setPermissions(["dashboard", "search"]);
     }
     setError("");
     setIsModalOpen(true);
+  };
+
+  const handleTogglePermission = (id: string) => {
+    setPermissions(prev => 
+      prev.includes(id) ? prev.filter(p => p !== id) : [...prev, id]
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -75,6 +99,7 @@ export default function UsersPage() {
       if (editingUser) {
         // Update
         const payload: any = { role, is_active: isActive };
+        if (role === 'User') payload.permissions = permissions;
         if (password) payload.password = password; // Only send if changed
         
         await api.put(`/users/${editingUser.id}`, payload);
@@ -85,7 +110,12 @@ export default function UsersPage() {
           setSubmitting(false);
           return;
         }
-        await api.post("/users", { username, password, role });
+        await api.post("/users", { 
+          username, 
+          password, 
+          role,
+          permissions: role === 'User' ? permissions : null 
+        });
       }
       
       setIsModalOpen(false);
@@ -134,43 +164,63 @@ export default function UsersPage() {
                 <th>Tên đăng nhập</th>
                 <th>Quyền hạn</th>
                 <th>Trạng thái</th>
-                <th>Ngày tạo</th>
+                <th>Phân quyền</th>
                 <th>Thao tác</th>
               </tr>
             </thead>
             <tbody>
-              {users.map((u) => (
-                <tr key={u.id}>
-                  <td>{u.id}</td>
-                  <td style={{ fontWeight: 500 }}>{u.username}</td>
-                  <td>
-                    <span className={`${styles.badge} ${u.role === 'Admin' ? styles.badgeAdmin : styles.badgeUser}`}>
-                      {u.role}
-                    </span>
-                  </td>
-                  <td>
-                    <span className={`${styles.badge} ${u.is_active ? styles.badgeActive : styles.badgeInactive}`}>
-                      {u.is_active ? "Hoạt động" : "Đã khóa"}
-                    </span>
-                  </td>
-                  <td>{new Date(u.created_at).toLocaleDateString('vi-VN')}</td>
-                  <td>
-                    <div className={styles.actionBtns}>
-                      <button className={styles.editBtn} onClick={() => openModal(u)} title="Sửa">
-                        <Edit2 size={16} />
-                      </button>
-                      <button 
-                        className={styles.deleteBtn} 
-                        onClick={() => handleDelete(u.id)}
-                        disabled={user?.id === u.id}
-                        title="Xóa"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
+              {users.map((u) => {
+                let userPerms: string[] = [];
+                if (Array.isArray(u.permissions)) userPerms = u.permissions;
+                else if (typeof u.permissions === 'string') {
+                  try { userPerms = JSON.parse(u.permissions); } catch(e){}
+                }
+                
+                return (
+                  <tr key={u.id}>
+                    <td>{u.id}</td>
+                    <td style={{ fontWeight: 500 }}>{u.username}</td>
+                    <td>
+                      <span className={`${styles.badge} ${u.role === 'Admin' ? styles.badgeAdmin : styles.badgeUser}`}>
+                        {u.role}
+                      </span>
+                    </td>
+                    <td>
+                      <span className={`${styles.badge} ${u.is_active ? styles.badgeActive : styles.badgeInactive}`}>
+                        {u.is_active ? "Hoạt động" : "Đã khóa"}
+                      </span>
+                    </td>
+                    <td>
+                      {u.role === 'Admin' ? (
+                        <span style={{ fontSize: '0.85rem', color: '#64748b' }}>Tất cả quyền</span>
+                      ) : (
+                        <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
+                          {userPerms.map(p => (
+                            <span key={p} className={styles.badge} style={{ backgroundColor: '#f1f5f9', color: '#475569' }}>
+                              {p}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <div className={styles.actionBtns}>
+                        <button className={styles.editBtn} onClick={() => openModal(u)} title="Sửa">
+                          <Edit2 size={16} />
+                        </button>
+                        <button 
+                          className={styles.deleteBtn} 
+                          onClick={() => handleDelete(u.id)}
+                          disabled={user?.id === u.id}
+                          title="Xóa"
+                        >
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -199,7 +249,7 @@ export default function UsersPage() {
                     className={styles.input} 
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    disabled={!!editingUser} // Không cho đổi username khi sửa
+                    disabled={!!editingUser} 
                     placeholder="VD: nhanvien1"
                   />
                 </div>
@@ -216,27 +266,50 @@ export default function UsersPage() {
                 </div>
                 
                 <div className={styles.formGroup}>
-                  <label>Quyền hạn</label>
+                  <label>Loại tài khoản</label>
                   <select 
                     className={styles.input}
                     value={role}
                     onChange={(e) => setRole(e.target.value)}
                   >
-                    <option value="User">User (Chỉ xem và tra cứu)</option>
+                    <option value="User">User (Cấp quyền tùy chỉnh)</option>
                     <option value="Admin">Admin (Toàn quyền quản lý)</option>
                   </select>
                 </div>
+                
+                {role === 'User' && (
+                  <div className={styles.formGroup} style={{ marginTop: '0.5rem' }}>
+                    <label style={{ marginBottom: '0.5rem', fontWeight: 600 }}>Phân quyền chi tiết (Menu):</label>
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                      {AVAILABLE_PERMISSIONS.map(perm => (
+                        <div key={perm.id} style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                          <input 
+                            type="checkbox" 
+                            id={`perm-${perm.id}`}
+                            checked={permissions.includes(perm.id)}
+                            onChange={() => handleTogglePermission(perm.id)}
+                            style={{ cursor: 'pointer' }}
+                          />
+                          <label htmlFor={`perm-${perm.id}`} style={{ cursor: 'pointer', fontWeight: 400 }}>
+                            {perm.label}
+                          </label>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {editingUser && (
-                  <div className={styles.formGroup} style={{ flexDirection: 'row', alignItems: 'center', gap: '0.5rem' }}>
+                  <div className={styles.formGroup} style={{ flexDirection: 'row', alignItems: 'center', gap: '0.5rem', marginTop: '0.5rem' }}>
                     <input 
                       type="checkbox" 
                       id="isActive"
                       checked={isActive}
                       onChange={(e) => setIsActive(e.target.checked)}
                       disabled={user?.id === editingUser.id}
+                      style={{ cursor: 'pointer' }}
                     />
-                    <label htmlFor="isActive" style={{ cursor: 'pointer' }}>Tài khoản đang hoạt động (Mở khóa)</label>
+                    <label htmlFor="isActive" style={{ cursor: 'pointer', fontWeight: 600 }}>Khóa / Mở khóa tài khoản</label>
                   </div>
                 )}
               </div>

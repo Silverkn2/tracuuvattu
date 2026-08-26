@@ -26,6 +26,7 @@ export async function GET(request: Request) {
         username: true,
         role: true,
         is_active: true,
+        permissions: true,
         created_at: true
       },
       orderBy: { created_at: 'desc' }
@@ -54,7 +55,7 @@ export async function POST(request: Request) {
     }
 
     const data = await request.json();
-    const { username, password, role } = data;
+    const { username, password, role, permissions } = data;
 
     if (!username || !password) {
       return NextResponse.json({ detail: 'Username and password are required' }, { status: 400 });
@@ -71,13 +72,15 @@ export async function POST(request: Request) {
       data: {
         username,
         password_hash: hashedPassword,
-        role: role || 'User'
+        role: role || 'User',
+        permissions: role === 'Admin' ? null : (permissions || ["dashboard", "search"])
       },
       select: {
         id: true,
         username: true,
         role: true,
         is_active: true,
+        permissions: true,
         created_at: true
       }
     });

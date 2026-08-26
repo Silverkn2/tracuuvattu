@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { verifyToken } from '@/lib/auth';
+import { PrismaClient } from '@prisma/client';
 import { supabase } from '@/lib/supabase';
 import * as xlsx from 'xlsx';
 
@@ -11,8 +12,29 @@ export async function POST(request: Request) {
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
       return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
     }
-    if (!verifyToken(authHeader.split(' ')[1])) {
+    const token = authHeader.split(' ')[1];
+    const decoded = verifyToken(token);
+    if (!decoded) {
       return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+    }
+
+    const prisma = new PrismaClient();
+    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
+    
+    if (!user) {
+      return NextResponse.json({ detail: 'User not found' }, { status: 401 });
+    }
+
+    let hasAccess = user.role === 'Admin';
+    if (!hasAccess && user.role === 'User' && user.permissions) {
+      try {
+        const perms = Array.isArray(user.permissions) ? user.permissions : JSON.parse(user.permissions as string);
+        if (perms.includes('import')) hasAccess = true;
+      } catch (e) {}
+    }
+
+    if (!hasAccess) {
+      return NextResponse.json({ detail: 'Access denied: requires import permission' }, { status: 403 });
     }
 
     const formData = await request.formData();

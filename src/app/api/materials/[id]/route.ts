@@ -48,8 +48,21 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
 
     const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    if (!user || user.role !== 'Admin') {
-      return NextResponse.json({ detail: 'Admin access required' }, { status: 403 });
+    
+    if (!user) {
+      return NextResponse.json({ detail: 'User not found' }, { status: 401 });
+    }
+
+    let hasAccess = user.role === 'Admin';
+    if (!hasAccess && user.role === 'User' && user.permissions) {
+      try {
+        const perms = Array.isArray(user.permissions) ? user.permissions : JSON.parse(user.permissions as string);
+        if (perms.includes('materials')) hasAccess = true;
+      } catch (e) {}
+    }
+
+    if (!hasAccess) {
+      return NextResponse.json({ detail: 'Access denied: requires materials permission' }, { status: 403 });
     }
 
     const materialId = parseInt(params.id);
@@ -102,8 +115,21 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
 
     const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    if (!user || user.role !== 'Admin') {
-      return NextResponse.json({ detail: 'Admin access required' }, { status: 403 });
+    
+    if (!user) {
+      return NextResponse.json({ detail: 'User not found' }, { status: 401 });
+    }
+
+    let hasAccess = user.role === 'Admin';
+    if (!hasAccess && user.role === 'User' && user.permissions) {
+      try {
+        const perms = Array.isArray(user.permissions) ? user.permissions : JSON.parse(user.permissions as string);
+        if (perms.includes('materials')) hasAccess = true;
+      } catch (e) {}
+    }
+
+    if (!hasAccess) {
+      return NextResponse.json({ detail: 'Access denied: requires materials permission' }, { status: 403 });
     }
 
     const materialId = parseInt(params.id);
