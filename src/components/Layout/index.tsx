@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/lib/AuthContext";
 import styles from "./layout.module.css";
-import { LayoutDashboard, Search, Package, UploadCloud, LogOut, Zap } from "lucide-react";
+import { LayoutDashboard, Search, Package, UploadCloud, LogOut, Zap, Users } from "lucide-react";
 
 export default function AppLayout({ children, title = "Bảng điều khiển" }: { children: React.ReactNode, title?: string }) {
   const { user, loading, logout } = useAuth();
@@ -33,6 +33,7 @@ export default function AppLayout({ children, title = "Bảng điều khiển" }
     { name: "Danh mục vật tư", path: "/dashboard/materials", icon: <Package size={20} />, roles: ["Admin"] },
     { name: "Nhập dữ liệu Excel", path: "/dashboard/import", icon: <UploadCloud size={20} />, roles: ["Admin"] },
     { name: "Tổng quan", path: "/dashboard", icon: <LayoutDashboard size={20} />, roles: ["Admin", "User"] },
+    { name: "Quản lý tài khoản", path: "/dashboard/users", icon: <Users size={20} />, roles: ["Admin"] },
   ];
 
   return (
