@@ -1,34 +1,29 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-import { verifyToken } from '@/lib/auth';
+import type { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { requireUser } from '@/lib/guard';
+import { pickMaterialInput, withNormalized } from '@/lib/materialFields';
 
-const prisma = new PrismaClient();
-
-function normalizeText(text: string | null) {
-  if (!text) return "";
-  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+function parseId(raw: string): number | null {
+  const id = parseInt(raw);
+  return Number.isInteger(id) && id > 0 ? id : null;
 }
 
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const params = await context.params;
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+    const auth = await requireUser(request);
+    if (auth.error) return auth.error;
 
-    const materialId = parseInt(params.id);
+    const materialId = parseId(params.id);
+    if (!materialId) return NextResponse.json({ detail: 'Invalid id' }, { status: 400 });
+
     const material = await prisma.material.findUnique({
       where: { id: materialId, is_deleted: false }
     });
-
     if (!material) {
       return NextResponse.json({ detail: 'Material not found' }, { status: 404 });
     }
-
     return NextResponse.json(material);
   } catch (error) {
     console.error('Error fetching material:', error);
@@ -39,33 +34,13 @@ export async function GET(request: Request, context: { params: Promise<{ id: str
 export async function PUT(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const params = await context.params;
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+    const auth = await requireUser(request, 'materials');
+    if (auth.error) return auth.error;
+    const { user } = auth;
 
-    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    
-    if (!user) {
-      return NextResponse.json({ detail: 'User not found' }, { status: 401 });
-    }
+    const materialId = parseId(params.id);
+    if (!materialId) return NextResponse.json({ detail: 'Invalid id' }, { status: 400 });
 
-    let hasAccess = user.role === 'Admin';
-    if (!hasAccess && user.role === 'User' && user.permissions) {
-      try {
-        const perms = Array.isArray(user.permissions) ? user.permissions : JSON.parse(user.permissions as string);
-        if (perms.includes('materials')) hasAccess = true;
-      } catch (e) {}
-    }
-
-    if (!hasAccess) {
-      return NextResponse.json({ detail: 'Access denied: requires materials permission' }, { status: 403 });
-    }
-
-    const materialId = parseInt(params.id);
     const material = await prisma.material.findUnique({
       where: { id: materialId, is_deleted: false }
     });
@@ -73,12 +48,12 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
       return NextResponse.json({ detail: 'Material not found' }, { status: 404 });
     }
 
-    const data = await request.json();
-    data.ten_vat_tu_chuan_hoa = normalizeText(data.ten_vat_tu || "");
-    data.thong_so_chuan_hoa = normalizeText(data.thong_so || "");
-    data.nguoi_cap_nhat = user.username;
-
-    const oldValues = JSON.stringify(material);
+    // B3: chỉ nhận các trường nghiệp vụ; cột chuẩn hóa tính từ giá trị cuối cùng
+    const input = pickMaterialInput(await request.json());
+    const data = {
+      ...withNormalized(input, material),
+      nguoi_cap_nhat: user.username,
+    } as Prisma.MaterialUpdateInput;
 
     const updated = await prisma.material.update({
       where: { id: materialId },
@@ -88,10 +63,10 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
     await prisma.auditLog.create({
       data: {
         user_id: user.id,
-        action: "UPDATE",
-        table_name: "materials",
+        action: 'UPDATE',
+        table_name: 'materials',
         record_id: material.id,
-        old_values: oldValues,
+        old_values: JSON.stringify(material),
         new_values: JSON.stringify(data)
       }
     });
@@ -106,33 +81,13 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const params = await context.params;
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+    const auth = await requireUser(request, 'materials');
+    if (auth.error) return auth.error;
+    const { user } = auth;
 
-    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    
-    if (!user) {
-      return NextResponse.json({ detail: 'User not found' }, { status: 401 });
-    }
+    const materialId = parseId(params.id);
+    if (!materialId) return NextResponse.json({ detail: 'Invalid id' }, { status: 400 });
 
-    let hasAccess = user.role === 'Admin';
-    if (!hasAccess && user.role === 'User' && user.permissions) {
-      try {
-        const perms = Array.isArray(user.permissions) ? user.permissions : JSON.parse(user.permissions as string);
-        if (perms.includes('materials')) hasAccess = true;
-      } catch (e) {}
-    }
-
-    if (!hasAccess) {
-      return NextResponse.json({ detail: 'Access denied: requires materials permission' }, { status: 403 });
-    }
-
-    const materialId = parseInt(params.id);
     const material = await prisma.material.findUnique({
       where: { id: materialId, is_deleted: false }
     });
@@ -148,9 +103,10 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     await prisma.auditLog.create({
       data: {
         user_id: user.id,
-        action: "SOFT_DELETE",
-        table_name: "materials",
-        record_id: materialId
+        action: 'SOFT_DELETE',
+        table_name: 'materials',
+        record_id: materialId,
+        old_values: JSON.stringify(material)
       }
     });
 

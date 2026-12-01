@@ -1,103 +1,174 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-import { verifyToken } from '@/lib/auth';
+import type { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
+import { requireUser } from '@/lib/guard';
+import { normalizeText } from '@/lib/text';
+import { pickMaterialInput, withNormalized } from '@/lib/materialFields';
 
-const prisma = new PrismaClient();
+const INSENSITIVE = 'insensitive' as const;
 
-// Helper to normalize text
-function normalizeText(text: string | null) {
-  if (!text) return "";
-  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+// ---------- Bộ lọc nâng cao (B4): chỉ cột/toán tử nằm trong danh sách cho phép ----------
+type ColType = 'text' | 'number';
+const FILTER_COLUMNS: Record<string, { type: ColType; normalizedColumn?: string }> = {
+  ma_vat_tu: { type: 'text' },
+  ten_vat_tu: { type: 'text', normalizedColumn: 'ten_vat_tu_chuan_hoa' },
+  thong_so: { type: 'text', normalizedColumn: 'thong_so_chuan_hoa' },
+  nhom_vat_tu: { type: 'text' },
+  hang_san_xuat: { type: 'text' },
+  don_vi_tinh: { type: 'text' },
+  vi_tri_kho: { type: 'text' },
+  so_luong: { type: 'number' },
+};
+
+function buildFilterCondition(rule: unknown): Prisma.MaterialWhereInput | null {
+  if (!rule || typeof rule !== 'object') return null;
+  const { column, operator, value } = rule as Record<string, unknown>;
+  if (typeof column !== 'string' || typeof operator !== 'string') return null;
+  const def = FILTER_COLUMNS[column];
+  if (!def || value === undefined || value === null || String(value).trim() === '') return null;
+  const raw = String(value).trim();
+
+  if (def.type === 'number') {
+    const n = parseFloat(raw);
+    if (!Number.isFinite(n)) return null;
+    const ops: Record<string, Prisma.FloatNullableFilter> = {
+      '=': { equals: n }, 'equals': { equals: n },
+      '>': { gt: n }, '<': { lt: n }, '>=': { gte: n }, '<=': { lte: n },
+      '!=': { not: n },
+    };
+    const f = ops[operator];
+    return f ? ({ [column]: f } as Prisma.MaterialWhereInput) : null;
+  }
+
+  // Cột văn bản: "chứa" trên tên/thông số dùng cột đã chuẩn hóa để bỏ dấu
+  if (operator === 'contains' && def.normalizedColumn) {
+    return { [def.normalizedColumn]: { contains: normalizeText(raw) } } as Prisma.MaterialWhereInput;
+  }
+  const ops: Record<string, Prisma.StringNullableFilter> = {
+    contains: { contains: raw, mode: INSENSITIVE },
+    equals: { equals: raw, mode: INSENSITIVE },
+    starts_with: { startsWith: raw, mode: INSENSITIVE },
+    '!=': { not: { equals: raw }, mode: INSENSITIVE },
+  };
+  const f = ops[operator];
+  return f ? ({ [column]: f } as Prisma.MaterialWhereInput) : null;
 }
 
-// Compute simple score for search
-function computeSearchScore(material: any, q: string, normalizedQ: string) {
+// ---------- Tìm kiếm & xếp hạng (S1–S3) ----------
+type ScoreFields = {
+  id: number;
+  ma_vat_tu: string | null;
+  model: string | null;
+  hang_san_xuat: string | null;
+  ten_vat_tu_chuan_hoa: string | null;
+  thong_so_chuan_hoa: string | null;
+};
+
+function computeSearchScore(m: ScoreFields, qLower: string, qNorm: string): number {
   let score = 0;
-  if (material.ma_vat_tu && material.ma_vat_tu.includes(q)) score += 100;
-  if (material.ten_vat_tu_chuan_hoa && material.ten_vat_tu_chuan_hoa.includes(normalizedQ)) score += 50;
-  if (material.model && material.model.includes(q)) score += 30;
-  if (material.hang_san_xuat && material.hang_san_xuat.includes(q)) score += 20;
-  if (material.thong_so_chuan_hoa && material.thong_so_chuan_hoa.includes(normalizedQ)) score += 10;
+  const ma = m.ma_vat_tu?.toLowerCase() ?? '';
+  const model = m.model?.toLowerCase() ?? '';
+  const hang = m.hang_san_xuat?.toLowerCase() ?? '';
+  const ten = m.ten_vat_tu_chuan_hoa ?? '';
+  const ts = m.thong_so_chuan_hoa ?? '';
+
+  if (ma === qLower) score += 150;
+  else if (ma.startsWith(qLower)) score += 110;
+  else if (ma.includes(qLower)) score += 100;
+  if (model === qLower) score += 90;
+  else if (model.includes(qLower)) score += 45;
+  if (ten === qNorm) score += 80;
+  else if (ten.startsWith(qNorm)) score += 65;
+  else if (ten.includes(qNorm)) score += 50;
+  if (hang.includes(qLower)) score += 20;
+  if (ts.includes(qNorm)) score += 10;
   return score;
 }
 
+const MAX_RANKED_CANDIDATES = 5000;
+
 export async function GET(request: Request) {
   try {
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+    const auth = await requireUser(request);
+    if (auth.error) return auth.error;
 
     const url = new URL(request.url);
-    const page = parseInt(url.searchParams.get('page') || '1');
-    const size = parseInt(url.searchParams.get('size') || '20');
-    const q = url.searchParams.get('q');
+    const page = Math.max(1, parseInt(url.searchParams.get('page') || '1') || 1);
+    const size = Math.min(200, Math.max(1, parseInt(url.searchParams.get('size') || '20') || 20));
+    const q = url.searchParams.get('q')?.trim() || '';
     const nhom_vat_tu = url.searchParams.get('nhom_vat_tu');
     const hang_san_xuat = url.searchParams.get('hang_san_xuat');
     const advanced_filters = url.searchParams.get('advanced_filters');
 
-    const where: any = { is_deleted: false };
+    // is_deleted luôn nằm trong AND, không bị bộ lọc của client ghi đè
+    const and: Prisma.MaterialWhereInput[] = [{ is_deleted: false }];
 
+    const qNorm = normalizeText(q);
     if (q) {
-      const normalizedQ = normalizeText(q);
-      where.OR = [
-        { ma_vat_tu: { contains: q } },
-        { ten_vat_tu_chuan_hoa: { contains: normalizedQ } },
-        { thong_so_chuan_hoa: { contains: normalizedQ } },
-        { model: { contains: q } },
-        { hang_san_xuat: { contains: q } }
-      ];
+      and.push({
+        OR: [
+          { ma_vat_tu: { contains: q, mode: INSENSITIVE } },
+          { model: { contains: q, mode: INSENSITIVE } },
+          { hang_san_xuat: { contains: q, mode: INSENSITIVE } },
+          { ten_vat_tu_chuan_hoa: { contains: qNorm } },
+          { thong_so_chuan_hoa: { contains: qNorm } },
+        ],
+      });
     }
-    
-    if (nhom_vat_tu) {
-      where.nhom_vat_tu = nhom_vat_tu;
-    }
-    
-    if (hang_san_xuat) {
-      where.hang_san_xuat = hang_san_xuat;
-    }
+    if (nhom_vat_tu) and.push({ nhom_vat_tu });
+    if (hang_san_xuat) and.push({ hang_san_xuat });
 
     if (advanced_filters) {
+      let rules: unknown;
       try {
-        const filters = JSON.parse(advanced_filters);
-        for (const f of filters) {
-          const { column, operator, value } = f;
-          if (!column || !operator || value === undefined || value === "") continue;
-          
-          if (operator === 'contains') where[column] = { contains: value };
-          else if (operator === 'equals') where[column] = value;
-          else if (operator === 'starts_with') where[column] = { startsWith: value };
-          else if (operator === '>') where[column] = { gt: parseFloat(value) };
-          else if (operator === '<') where[column] = { lt: parseFloat(value) };
-          else if (operator === '>=') where[column] = { gte: parseFloat(value) };
-          else if (operator === '<=') where[column] = { lte: parseFloat(value) };
-          else if (operator === '!=') where[column] = { not: value };
+        rules = JSON.parse(advanced_filters);
+      } catch {
+        return NextResponse.json({ detail: 'advanced_filters không hợp lệ' }, { status: 400 });
+      }
+      if (Array.isArray(rules)) {
+        for (const r of rules.slice(0, 20)) {
+          const cond = buildFilterCondition(r);
+          if (cond) and.push(cond);
         }
-      } catch (e) {}
+      }
     }
 
+    const where: Prisma.MaterialWhereInput = { AND: and };
     const total = await prisma.material.count({ where });
-    let materials = await prisma.material.findMany({
-      where,
-      skip: (page - 1) * size,
-      take: size,
-      orderBy: q ? undefined : { ten_vat_tu_chuan_hoa: 'asc' }
-    });
 
-    if (q) {
-      const normalizedQ = normalizeText(q);
-      materials.sort((a, b) => computeSearchScore(b, q, normalizedQ) - computeSearchScore(a, q, normalizedQ));
+    // Không có từ khóa: phân trang trực tiếp trên DB
+    if (!q) {
+      const items = await prisma.material.findMany({
+        where,
+        skip: (page - 1) * size,
+        take: size,
+        orderBy: [{ ten_vat_tu_chuan_hoa: 'asc' }, { id: 'asc' }],
+      });
+      return NextResponse.json({ items, total, page, size });
     }
 
-    return NextResponse.json({
-      items: materials,
-      total,
-      page,
-      size
+    // Có từ khóa (S3): xếp hạng TOÀN BỘ kết quả khớp, rồi mới cắt trang
+    const candidates = await prisma.material.findMany({
+      where,
+      select: {
+        id: true, ma_vat_tu: true, model: true, hang_san_xuat: true,
+        ten_vat_tu_chuan_hoa: true, thong_so_chuan_hoa: true,
+      },
+      take: MAX_RANKED_CANDIDATES,
     });
+    const qLower = q.toLowerCase();
+    candidates.sort(
+      (a, b) =>
+        computeSearchScore(b, qLower, qNorm) - computeSearchScore(a, qLower, qNorm) ||
+        (a.ten_vat_tu_chuan_hoa ?? '').localeCompare(b.ten_vat_tu_chuan_hoa ?? '') ||
+        a.id - b.id,
+    );
+    const pageIds = candidates.slice((page - 1) * size, page * size).map((c) => c.id);
+    const rows = await prisma.material.findMany({ where: { id: { in: pageIds } } });
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const items = pageIds.map((id) => byId.get(id)).filter(Boolean);
+
+    return NextResponse.json({ items, total, page, size });
   } catch (error) {
     console.error('Error fetching materials:', error);
     return NextResponse.json({ detail: 'Internal server error' }, { status: 500 });
@@ -106,49 +177,24 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+    const auth = await requireUser(request, 'materials');
+    if (auth.error) return auth.error;
+    const { user } = auth;
 
-    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    
-    if (!user) {
-      return NextResponse.json({ detail: 'User not found' }, { status: 401 });
-    }
+    // B3: chỉ nhận các trường nghiệp vụ cho phép
+    const input = pickMaterialInput(await request.json());
+    const data = { ...withNormalized(input), nguoi_tao: user.username } as Prisma.MaterialCreateInput;
 
-    let hasAccess = user.role === 'Admin';
-    if (!hasAccess && user.role === 'User' && user.permissions) {
-      try {
-        const perms = Array.isArray(user.permissions) ? user.permissions : JSON.parse(user.permissions as string);
-        if (perms.includes('materials')) hasAccess = true;
-      } catch (e) {}
-    }
-
-    if (!hasAccess) {
-      return NextResponse.json({ detail: 'Access denied: requires materials permission' }, { status: 403 });
-    }
-
-    const data = await request.json();
-    data.ten_vat_tu_chuan_hoa = normalizeText(data.ten_vat_tu || "");
-    data.thong_so_chuan_hoa = normalizeText(data.thong_so || "");
-    data.nguoi_tao = user.username;
-
-    const material = await prisma.material.create({
-      data
-    });
+    const material = await prisma.material.create({ data });
 
     await prisma.auditLog.create({
       data: {
         user_id: user.id,
-        action: "CREATE",
-        table_name: "materials",
+        action: 'CREATE',
+        table_name: 'materials',
         record_id: material.id,
-        new_values: JSON.stringify(data)
-      }
+        new_values: JSON.stringify(data),
+      },
     });
 
     return NextResponse.json(material);

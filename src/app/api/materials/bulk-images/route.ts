@@ -1,25 +1,14 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-import { verifyToken } from '@/lib/auth';
+import { prisma } from '@/lib/prisma';
+import { requireUser } from '@/lib/guard';
 import { supabase } from '@/lib/supabase';
 import path from 'path';
 
-const prisma = new PrismaClient();
-
 export async function POST(request: Request) {
   try {
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
-
-    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    if (!user || user.role !== 'Admin') {
-      return NextResponse.json({ detail: 'Admin access required' }, { status: 403 });
-    }
+    // Thống nhất với giao diện: quyền "materials" được tải ảnh hàng loạt
+    const auth = await requireUser(request, 'materials');
+    if (auth.error) return auth.error;
 
     const formData = await request.formData();
     const files = formData.getAll('files') as File[];

@@ -6,10 +6,7 @@ import * as xlsx from 'xlsx';
 
 const prisma = new PrismaClient();
 
-function normalizeText(text: string | null) {
-  if (!text) return "";
-  return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-}
+import { normalizeText } from '@/lib/text';
 
 export async function POST(request: Request) {
   try {
