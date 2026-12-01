@@ -8,3 +8,7 @@ if (!supabaseUrl || !supabaseKey) {
 }
 
 export const supabase = createClient(supabaseUrl, supabaseKey);
+
+/** Bucket Storage dùng cho ảnh vật tư và file Excel tạm. Trên project hiện tại tên là "image". */
+export const STORAGE_BUCKET = process.env.SUPABASE_STORAGE_BUCKET || 'image';
+export const storage = () => supabase.storage.from(STORAGE_BUCKET);

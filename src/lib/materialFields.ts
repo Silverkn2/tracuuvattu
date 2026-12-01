@@ -1,4 +1,21 @@
+import { Prisma } from '@prisma/client';
+import { prisma } from '@/lib/prisma';
 import { normalizeText } from '@/lib/text';
+
+/** Tìm vật tư theo mã (không phân biệt hoa/thường), kể cả bản ghi đã xóa mềm. */
+export async function findByCode(code: string, excludeId?: number) {
+  return prisma.material.findFirst({
+    where: {
+      ma_vat_tu: { equals: code.trim(), mode: 'insensitive' },
+      ...(excludeId ? { NOT: { id: excludeId } } : {}),
+    },
+  });
+}
+
+/** Lỗi vi phạm ràng buộc unique của Postgres/Prisma (P2002). */
+export function isUniqueViolation(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+}
 
 /** Các trường nghiệp vụ client được phép ghi khi thêm/sửa vật tư (B3). */
 const TEXT_FIELDS = [

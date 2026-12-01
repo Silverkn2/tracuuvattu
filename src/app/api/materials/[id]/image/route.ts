@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/guard';
-import { supabase } from '@/lib/supabase';
+import { storage } from '@/lib/supabase';
 import path from 'path';
 
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
@@ -49,14 +49,14 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
       while (true) {
         const suffix = idx > 0 ? `-${idx}` : '';
         newFilename = `${baseName}${suffix}${ext}`;
-        const { data } = supabase.storage.from('images').getPublicUrl(`images/${newFilename}`);
+        const { data } = storage().getPublicUrl(`images/${newFilename}`);
         newUrl = data.publicUrl;
         if (!currentImages.includes(newUrl)) break;
         idx++;
       }
 
       const buffer = Buffer.from(await file.arrayBuffer());
-      const { error } = await supabase.storage.from('images').upload(`images/${newFilename}`, buffer, {
+      const { error } = await storage().upload(`images/${newFilename}`, buffer, {
         contentType: file.type,
         upsert: true
       });

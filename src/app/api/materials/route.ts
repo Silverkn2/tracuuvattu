@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/guard';
 import { normalizeText } from '@/lib/text';
-import { pickMaterialInput, withNormalized } from '@/lib/materialFields';
+import { pickMaterialInput, withNormalized, findByCode, isUniqueViolation } from '@/lib/materialFields';
 
 const INSENSITIVE = 'insensitive' as const;
 
@@ -183,22 +183,40 @@ export async function POST(request: Request) {
 
     // B3: chỉ nhận các trường nghiệp vụ cho phép
     const input = pickMaterialInput(await request.json());
-    const data = { ...withNormalized(input), nguoi_tao: user.username } as Prisma.MaterialCreateInput;
 
-    const material = await prisma.material.create({ data });
+    // D1: mã vật tư bắt buộc và duy nhất
+    const code = typeof input.ma_vat_tu === 'string' ? input.ma_vat_tu : '';
+    if (!code) return NextResponse.json({ detail: 'Mã vật tư là bắt buộc' }, { status: 400 });
+    if (!input.ten_vat_tu) return NextResponse.json({ detail: 'Tên vật tư là bắt buộc' }, { status: 400 });
 
-    await prisma.auditLog.create({
-      data: {
-        user_id: user.id,
-        action: 'CREATE',
-        table_name: 'materials',
-        record_id: material.id,
-        new_values: JSON.stringify(data),
-      },
-    });
+    const existing = await findByCode(code);
+    if (existing && !existing.is_deleted) {
+      return NextResponse.json({ detail: `Mã vật tư "${existing.ma_vat_tu}" đã tồn tại`, existing_id: existing.id }, { status: 409 });
+    }
 
-    return NextResponse.json(material);
+    let material;
+    if (existing) {
+      // Mã thuộc vật tư đã xóa mềm → khôi phục bản ghi đó với dữ liệu mới (giữ id, ảnh, lịch sử)
+      const data = { ...withNormalized(input), is_deleted: false, nguoi_cap_nhat: user.username } as Prisma.MaterialUpdateInput;
+      material = await prisma.material.update({ where: { id: existing.id }, data });
+      await prisma.auditLog.create({
+        data: { user_id: user.id, action: 'RESTORE', table_name: 'materials', record_id: material.id,
+          old_values: JSON.stringify(existing), new_values: JSON.stringify(data) },
+      });
+    } else {
+      const data = { ...withNormalized(input), nguoi_tao: user.username } as Prisma.MaterialCreateInput;
+      material = await prisma.material.create({ data });
+      await prisma.auditLog.create({
+        data: { user_id: user.id, action: 'CREATE', table_name: 'materials', record_id: material.id,
+          new_values: JSON.stringify(data) },
+      });
+    }
+
+    return NextResponse.json(material, { status: existing ? 200 : 201 });
   } catch (error) {
+    if (isUniqueViolation(error)) {
+      return NextResponse.json({ detail: 'Mã vật tư đã tồn tại' }, { status: 409 });
+    }
     console.error('Error creating material:', error);
     return NextResponse.json({ detail: 'Internal server error' }, { status: 500 });
   }

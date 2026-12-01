@@ -1,125 +1,83 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-import { verifyToken } from '@/lib/auth';
-import { supabase } from '@/lib/supabase';
-import * as xlsx from 'xlsx';
-
-const prisma = new PrismaClient();
-
-import { normalizeText } from '@/lib/text';
+import { prisma } from '@/lib/prisma';
+import { requireUser } from '@/lib/guard';
+import { storage } from '@/lib/supabase';
+import { parseMapping, parseSheet, ImportError, IMPORT_MODES, type ImportMode } from '@/lib/importRows';
+import { uploadPath, downloadUpload, applyImport } from '@/lib/importService';
+import { isUniqueViolation } from '@/lib/materialFields';
 
 export async function POST(request: Request) {
+  let filename = '';
+  let sheetName = '';
+  let mode: ImportMode = 'append';
+  let username = '';
   try {
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
-
-    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    
-    if (!user) {
-      return NextResponse.json({ detail: 'User not found' }, { status: 401 });
-    }
-
-    let hasAccess = user.role === 'Admin';
-    if (!hasAccess && user.role === 'User' && user.permissions) {
-      try {
-        const perms = Array.isArray(user.permissions) ? user.permissions : JSON.parse(user.permissions as string);
-        if (perms.includes('import')) hasAccess = true;
-      } catch (e) {}
-    }
-
-    if (!hasAccess) {
-      return NextResponse.json({ detail: 'Access denied: requires import permission' }, { status: 403 });
-    }
+    const auth = await requireUser(request, 'import');
+    if (auth.error) return auth.error;
+    const { user } = auth;
+    username = user.username;
 
     const formData = await request.formData();
-    const fileId = formData.get('file_id') as string;
-    const filename = formData.get('filename') as string;
-    const sheetName = formData.get('sheet_name') as string;
-    const mapping = formData.get('mapping') as string;
-    const importMode = formData.get('import_mode') as string || 'append';
-
-    const storagePath = `tmp_uploads/${fileId}_${filename}`;
-    
-    let fileBuffer: Buffer;
-    const { data, error } = await supabase.storage.from('images').download(storagePath);
-    if (error || !data) {
-      return NextResponse.json({ detail: 'File not found' }, { status: 404 });
+    filename = formData.get('filename') as string;
+    const path = uploadPath(formData.get('file_id') as string, filename);
+    sheetName = formData.get('sheet_name') as string;
+    const mapping = parseMapping(formData.get('mapping') as string);
+    const modeRaw = (formData.get('import_mode') as string) || 'append';
+    if (!(IMPORT_MODES as string[]).includes(modeRaw)) {
+      return NextResponse.json({ detail: 'Chế độ nhập không hợp lệ' }, { status: 400 });
     }
-    fileBuffer = Buffer.from(await data.arrayBuffer());
+    mode = modeRaw as ImportMode;
 
-    const mappingDict = JSON.parse(mapping);
-    const workbook = xlsx.read(fileBuffer, { type: 'buffer' });
-    const sheet = workbook.Sheets[sheetName];
-    if (!sheet) {
-      return NextResponse.json({ detail: 'Sheet không tồn tại' }, { status: 400 });
+    // Kiểm tra lại bằng đúng quy tắc của bước validate: chỉ nhập dòng hợp lệ
+    const parsed = parseSheet(await downloadUpload(path), sheetName, mapping);
+    if (parsed.valid.length === 0) {
+      return NextResponse.json({ detail: 'Không có dòng hợp lệ để nhập' }, { status: 400 });
     }
-
-    const df: any[] = xlsx.utils.sheet_to_json(sheet, { defval: null });
-    
-    // Begin transaction-like operations
-    if (importMode === 'replace') {
-      await prisma.material.deleteMany({});
+    if (mode === 'replace' && parsed.invalid.length > 0) {
+      // Thay thế toàn bộ khi file còn lỗi dễ làm mất vật tư ngoài ý muốn
+      return NextResponse.json({
+        detail: `File còn ${parsed.invalid.length} dòng lỗi. Hãy sửa file trước khi dùng chế độ "Đồng bộ toàn bộ theo file".`,
+      }, { status: 400 });
     }
 
-    let importedCount = 0;
-    
-    // Batch inserts for better performance
-    const materialsToCreate = [];
-
-    for (const row of df) {
-      let rowData: any = {};
-      for (const [dbField, excelCol] of Object.entries(mappingDict)) {
-        if (excelCol && (excelCol as string) in row) {
-          let val = row[excelCol as string];
-          if (val !== "" && val !== null && val !== undefined) {
-             if (dbField === 'so_luong' || dbField === 'don_gia' || dbField === 'thanh_tien') {
-                rowData[dbField] = parseFloat(val) || 0;
-             } else {
-                rowData[dbField] = String(val);
-             }
-          }
-        }
-      }
-      
-      if (!rowData.ten_vat_tu) continue; // Skip invalid
-      
-      rowData.ten_vat_tu_chuan_hoa = normalizeText(rowData.ten_vat_tu);
-      rowData.thong_so_chuan_hoa = normalizeText(rowData.thong_so || "");
-      rowData.nguon_du_lieu = `${filename} - ${sheetName}`;
-      rowData.nguoi_tao = user.username;
-      
-      materialsToCreate.push(rowData);
-    }
-    
-    // Chunking to avoid sqlite limits
-    const chunkSize = 100;
-    for (let i = 0; i < materialsToCreate.length; i += chunkSize) {
-      const chunk = materialsToCreate.slice(i, i + chunkSize);
-      await prisma.material.createMany({ data: chunk });
-      importedCount += chunk.length;
-    }
-    
-    await prisma.importHistory.create({
-      data: {
-        file_name: filename,
-        sheet_name: sheetName,
-        imported_by: user.username,
-        status: "Success",
-        log: `Imported ${importedCount} records successfully (Mode: ${importMode}).`
-      }
+    const result = await applyImport({
+      valid: parsed.valid,
+      mappedFields: parsed.mappedFields,
+      mode,
+      username: user.username,
+      source: `${filename} - ${sheetName}`,
     });
 
-    // Cleanup temp file
-    await supabase.storage.from('images').remove([storagePath]);
+    const log = `Mode=${mode}; thêm ${result.inserted}, cập nhật ${result.updated}, khôi phục ${result.restored}, ` +
+      `bỏ qua ${result.skipped}, xóa mềm ${result.deleted}; dòng lỗi bị bỏ ${parsed.invalid.length}.`;
+    await prisma.importHistory.create({
+      data: { file_name: filename, sheet_name: sheetName, imported_by: user.username, status: 'Success', log },
+    });
+    await prisma.auditLog.create({
+      data: { user_id: user.id, action: 'IMPORT', table_name: 'materials', new_values: JSON.stringify({ filename, sheetName, mode, ...result }) },
+    });
 
-    return NextResponse.json({ message: "Nhập dữ liệu thành công", imported_count: importedCount });
-  } catch (error: any) {
-    console.error('Confirm import error:', error);
-    return NextResponse.json({ detail: `Lỗi khi import: ${error.message}` }, { status: 400 });
+    await storage().remove([path]);
+
+    return NextResponse.json({
+      message: 'Nhập dữ liệu thành công',
+      imported_count: result.inserted + result.updated + result.restored,
+      ...result,
+      error_rows: parsed.invalid.length,
+    });
+  } catch (error) {
+    // Transaction đã rollback: dữ liệu giữ nguyên như trước khi nhập
+    const detail = error instanceof ImportError || error instanceof SyntaxError
+      ? error.message
+      : isUniqueViolation(error) ? 'Trùng mã vật tư' : 'Lỗi khi ghi dữ liệu, không có thay đổi nào được lưu';
+    if (!(error instanceof ImportError)) console.error('Confirm import error:', error);
+    try {
+      if (filename) {
+        await prisma.importHistory.create({
+          data: { file_name: filename, sheet_name: sheetName, imported_by: username, status: 'Failed', log: `Mode=${mode}; ${detail}` },
+        });
+      }
+    } catch { /* không chặn phản hồi lỗi */ }
+    return NextResponse.json({ detail }, { status: error instanceof ImportError ? 400 : 500 });
   }
 }

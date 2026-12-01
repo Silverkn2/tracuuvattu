@@ -21,7 +21,8 @@ model User {
 
 model Material {
   id                   Int       @id @default(autoincrement())
-  ma_vat_tu            String?
+  /// Mã vật tư: bắt buộc, duy nhất toàn hệ thống (CONTEXT.md). Bản ghi xóa mềm vẫn giữ mã.
+  ma_vat_tu            String    @unique
   ten_vat_tu           String?
   ten_vat_tu_chuan_hoa String?
   thong_so             String?
@@ -66,7 +67,6 @@ model Material {
   nguoi_cap_nhat       String?
   is_deleted           Boolean?  @default(false)
 
-  @@index([ma_vat_tu])
   @@index([ten_vat_tu])
   @@index([ten_vat_tu_chuan_hoa])
   @@index([hang_san_xuat])

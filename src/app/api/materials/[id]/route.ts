@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/guard';
-import { pickMaterialInput, withNormalized } from '@/lib/materialFields';
+import { pickMaterialInput, withNormalized, findByCode, isUniqueViolation } from '@/lib/materialFields';
 
 function parseId(raw: string): number | null {
   const id = parseInt(raw);
@@ -50,6 +50,23 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
     // B3: chỉ nhận các trường nghiệp vụ; cột chuẩn hóa tính từ giá trị cuối cùng
     const input = pickMaterialInput(await request.json());
+
+    // D1: nếu đổi mã thì mã mới phải có giá trị và chưa thuộc vật tư khác (kể cả đã xóa mềm)
+    if ('ma_vat_tu' in input) {
+      const code = typeof input.ma_vat_tu === 'string' ? input.ma_vat_tu : '';
+      if (!code) return NextResponse.json({ detail: 'Mã vật tư là bắt buộc' }, { status: 400 });
+      const other = await findByCode(code, materialId);
+      if (other) {
+        return NextResponse.json({
+          detail: `Mã vật tư "${other.ma_vat_tu}" đã thuộc vật tư khác${other.is_deleted ? ' (đã xóa)' : ''}`,
+          existing_id: other.id,
+        }, { status: 409 });
+      }
+    }
+    if ('ten_vat_tu' in input && !input.ten_vat_tu) {
+      return NextResponse.json({ detail: 'Tên vật tư là bắt buộc' }, { status: 400 });
+    }
+
     const data = {
       ...withNormalized(input, material),
       nguoi_cap_nhat: user.username,
@@ -73,6 +90,9 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
     return NextResponse.json(updated);
   } catch (error) {
+    if (isUniqueViolation(error)) {
+      return NextResponse.json({ detail: 'Mã vật tư đã tồn tại' }, { status: 409 });
+    }
     console.error('Error updating material:', error);
     return NextResponse.json({ detail: 'Internal server error' }, { status: 500 });
   }

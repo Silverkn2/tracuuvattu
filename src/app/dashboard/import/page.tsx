@@ -24,14 +24,15 @@ export default function ImportPage() {
     vi_tri_kho: ""
   });
   
-  const [importMode, setImportMode] = useState<"append" | "replace">("append");
+  const [importMode, setImportMode] = useState<"append" | "upsert" | "replace">("append");
+  const [importResult, setImportResult] = useState<any>(null);
   
   const [validationResult, setValidationResult] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
   const systemFields = [
-    { key: "ma_vat_tu", label: "Mã Vật tư" },
+    { key: "ma_vat_tu", label: "Mã Vật tư (*)" },
     { key: "ten_vat_tu", label: "Tên Vật tư (*)" },
     { key: "thong_so", label: "Thông số kỹ thuật" },
     { key: "don_vi_tinh", label: "Đơn vị tính" },
@@ -111,7 +112,7 @@ export default function ImportPage() {
 
     try {
       const res = await api.post("/import/confirm", formData);
-      alert(res.data.message + " - Đã thêm " + res.data.imported_count + " bản ghi.");
+      setImportResult(res.data);
       setStep(4);
     } catch (err: any) {
       setError(err.response?.data?.detail || "Import lỗi");
@@ -194,7 +195,12 @@ export default function ImportPage() {
 
             <div className={styles.actions}>
               <button className={styles.btnSecondary} onClick={() => setStep(1)}>Quay lại</button>
-              <button className={styles.btnPrimary} onClick={handleValidate} disabled={loading}>
+              <button
+                className={styles.btnPrimary}
+                onClick={handleValidate}
+                disabled={loading || !mapping.ma_vat_tu || !mapping.ten_vat_tu}
+                title={!mapping.ma_vat_tu || !mapping.ten_vat_tu ? "Cần ánh xạ Mã vật tư và Tên vật tư" : undefined}
+              >
                 {loading ? "Đang kiểm tra..." : "Kiểm tra dữ liệu"}
               </button>
             </div>
@@ -240,39 +246,72 @@ export default function ImportPage() {
             <div className={styles.importModeSection}>
               <h4>Chế độ nhập dữ liệu</h4>
               <div className={styles.radioGroup}>
-                <label className={styles.radioLabel}>
-                  <input 
-                    type="radio" 
-                    name="importMode" 
-                    value="append" 
-                    checked={importMode === "append"} 
-                    onChange={() => setImportMode("append")} 
-                  />
-                  <div>
-                    <strong>Bổ sung dữ liệu</strong>
-                    <p>Giữ nguyên danh sách vật tư hiện có và thêm các dòng hợp lệ từ file này vào cuối.</p>
-                  </div>
-                </label>
-                
-                <label className={`${styles.radioLabel} ${importMode === "replace" ? styles.radioLabelDanger : ""}`}>
-                  <input 
-                    type="radio" 
-                    name="importMode" 
-                    value="replace" 
-                    checked={importMode === "replace"} 
-                    onChange={() => setImportMode("replace")} 
-                  />
-                  <div>
-                    <strong style={{ color: importMode === "replace" ? "#dc2626" : "inherit" }}>Xóa cũ và thay thế</strong>
-                    <p><strong>CẢNH BÁO:</strong> Xóa toàn bộ danh mục vật tư trên hệ thống và thay thế hoàn toàn bằng dữ liệu từ file này.</p>
-                  </div>
-                </label>
+                {([
+                  {
+                    key: "append",
+                    title: "Chỉ thêm mã mới",
+                    desc: "Thêm các mã chưa có. Mã đã có trong hệ thống được giữ nguyên (bỏ qua dòng trong file).",
+                  },
+                  {
+                    key: "upsert",
+                    title: "Thêm mới và cập nhật",
+                    desc: "Thêm mã chưa có, cập nhật mã đã có theo file. Ô trống trong file giữ nguyên giá trị cũ. Vật tư không có trong file không bị đụng tới.",
+                  },
+                  {
+                    key: "replace",
+                    title: "Đồng bộ toàn bộ theo file",
+                    desc: "Như \"Thêm mới và cập nhật\", đồng thời XÓA MỀM các vật tư đang có nhưng không có trong file (có thể khôi phục, ảnh được giữ). Chỉ cho phép khi file không còn dòng lỗi.",
+                  },
+                ] as const).map((m) => {
+                  const plan = validationResult.plans?.[m.key];
+                  const danger = m.key === "replace";
+                  const blocked = danger && validationResult.error_count > 0;
+                  return (
+                    <label
+                      key={m.key}
+                      className={`${styles.radioLabel} ${danger && importMode === "replace" ? styles.radioLabelDanger : ""}`}
+                      style={blocked ? { opacity: 0.55 } : undefined}
+                    >
+                      <input
+                        type="radio"
+                        name="importMode"
+                        value={m.key}
+                        checked={importMode === m.key}
+                        disabled={blocked}
+                        onChange={() => setImportMode(m.key)}
+                      />
+                      <div>
+                        <strong style={{ color: danger && importMode === "replace" ? "#dc2626" : "inherit" }}>{m.title}</strong>
+                        <p>{m.desc}</p>
+                        {plan && (
+                          <p style={{ fontSize: "0.85rem", color: "#334155" }}>
+                            Dự kiến: thêm <b>{plan.toInsert}</b>
+                            {m.key !== "append" && <> · cập nhật <b>{plan.toUpdate}</b></>}
+                            {plan.toRestore > 0 && <> · khôi phục <b>{plan.toRestore}</b></>}
+                            {m.key === "append" && <> · bỏ qua (đã có) <b>{plan.toSkip}</b></>}
+                            {m.key === "replace" && <> · <span style={{ color: "#dc2626" }}>xóa mềm <b>{plan.toDelete}</b></span></>}
+                          </p>
+                        )}
+                        {blocked && <p style={{ color: "#dc2626", fontSize: "0.85rem" }}>File còn dòng lỗi — sửa file trước khi đồng bộ toàn bộ.</p>}
+                      </div>
+                    </label>
+                  );
+                })}
               </div>
             </div>
 
             <div className={styles.actions}>
               <button className={styles.btnSecondary} onClick={() => setStep(2)}>Quay lại ánh xạ</button>
-              <button className={styles.btnPrimary} onClick={handleConfirm} disabled={loading || validationResult.valid_count === 0}>
+              <button
+                className={styles.btnPrimary}
+                onClick={() => {
+                  const plan = validationResult.plans?.[importMode];
+                  if (importMode === "replace" && plan?.toDelete > 0 &&
+                      !window.confirm(`Sẽ xóa mềm ${plan.toDelete} vật tư không có trong file. Tiếp tục?`)) return;
+                  handleConfirm();
+                }}
+                disabled={loading || validationResult.valid_count === 0 || (importMode === "replace" && validationResult.error_count > 0)}
+              >
                 {loading ? "Đang nhập..." : "Xác nhận nhập dữ liệu"}
               </button>
             </div>
@@ -285,6 +324,13 @@ export default function ImportPage() {
             <CheckCircle size={64} className={styles.successIcon} />
             <h3>Nhập dữ liệu thành công!</h3>
             <p>Dữ liệu đã được lưu vào hệ thống và có thể tra cứu ngay lập tức.</p>
+            {importResult && (
+              <p style={{ color: "#334155" }}>
+                Thêm mới <b>{importResult.inserted}</b> · Cập nhật <b>{importResult.updated}</b> · Khôi phục <b>{importResult.restored}</b>
+                {" "}· Bỏ qua <b>{importResult.skipped}</b> · Xóa mềm <b>{importResult.deleted}</b>
+                {importResult.error_rows > 0 && <> · Dòng lỗi bị bỏ <b>{importResult.error_rows}</b></>}
+              </p>
+            )}
             
             <button className={styles.btnPrimary} onClick={() => window.location.href = '/dashboard/materials'} style={{ marginTop: "2rem" }}>
               Xem danh mục vật tư
