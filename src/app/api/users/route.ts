@@ -1,37 +1,15 @@
 import { NextResponse } from 'next/server';
-import { PrismaClient } from '@prisma/client';
-import { verifyToken } from '@/lib/auth';
 import bcrypt from 'bcryptjs';
-
-const prisma = new PrismaClient();
+import { prisma } from '@/lib/prisma';
+import { requireAdmin } from '@/lib/guard';
+import { USER_SELECT, parseRole, parsePermissions } from '@/lib/userFields';
 
 export async function GET(request: Request) {
   try {
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
+    const auth = await requireAdmin(request);
+    if (auth.error) return auth.error;
 
-    const user = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    if (!user || user.role !== 'Admin') {
-      return NextResponse.json({ detail: 'Admin access required' }, { status: 403 });
-    }
-
-    const users = await prisma.user.findMany({
-      select: {
-        id: true,
-        username: true,
-        role: true,
-        is_active: true,
-        permissions: true,
-        created_at: true
-      },
-      orderBy: { created_at: 'desc' }
-    });
-
+    const users = await prisma.user.findMany({ select: USER_SELECT, orderBy: { created_at: 'desc' } });
     return NextResponse.json(users);
   } catch (error) {
     console.error('Error fetching users:', error);
@@ -41,48 +19,38 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const authHeader = request.headers.get('Authorization');
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return NextResponse.json({ detail: 'Not authenticated' }, { status: 401 });
-    }
-    const token = authHeader.split(' ')[1];
-    const decoded = verifyToken(token);
-    if (!decoded) return NextResponse.json({ detail: 'Invalid token' }, { status: 401 });
-
-    const adminUser = await prisma.user.findUnique({ where: { username: decoded.sub } });
-    if (!adminUser || adminUser.role !== 'Admin') {
-      return NextResponse.json({ detail: 'Admin access required' }, { status: 403 });
-    }
+    const auth = await requireAdmin(request);
+    if (auth.error) return auth.error;
 
     const data = await request.json();
-    const { username, password, role, permissions } = data;
-
+    const username = typeof data?.username === 'string' ? data.username.trim() : '';
+    const password = typeof data?.password === 'string' ? data.password : '';
     if (!username || !password) {
       return NextResponse.json({ detail: 'Username and password are required' }, { status: 400 });
     }
+    if (password.length < 6) {
+      return NextResponse.json({ detail: 'Mật khẩu tối thiểu 6 ký tự' }, { status: 400 });
+    }
+
+    const role = parseRole(data.role ?? 'User');
+    if (!role) return NextResponse.json({ detail: 'Vai trò không hợp lệ' }, { status: 400 });
+    const permissions = role === 'Admin' ? null : parsePermissions(data.permissions ?? ['dashboard', 'search']);
+    if (role === 'User' && !permissions) return NextResponse.json({ detail: 'Danh sách quyền không hợp lệ' }, { status: 400 });
 
     const existingUser = await prisma.user.findUnique({ where: { username } });
     if (existingUser) {
       return NextResponse.json({ detail: 'Username already exists' }, { status: 400 });
     }
 
-    const hashedPassword = await bcrypt.hash(password, 10);
-
     const newUser = await prisma.user.create({
       data: {
         username,
-        password_hash: hashedPassword,
-        role: role || 'User',
-        permissions: role === 'Admin' ? null : (permissions || ["dashboard", "search"])
+        password_hash: await bcrypt.hash(password, 10),
+        role,
+        // Admin không dùng danh sách quyền: để CSDL dùng giá trị mặc định
+        permissions: permissions ?? undefined,
       },
-      select: {
-        id: true,
-        username: true,
-        role: true,
-        is_active: true,
-        permissions: true,
-        created_at: true
-      }
+      select: USER_SELECT,
     });
 
     return NextResponse.json(newUser, { status: 201 });

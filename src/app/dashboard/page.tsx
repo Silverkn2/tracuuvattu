@@ -23,6 +23,7 @@ export default function Dashboard() {
   const [groupStats, setGroupStats] = useState([]);
   const [manufacturerStats, setManufacturerStats] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [noAccess, setNoAccess] = useState(false);
 
   useEffect(() => {
     const fetchStats = async () => {
@@ -37,7 +38,8 @@ export default function Dashboard() {
         setGroupStats(groupRes.data);
         setManufacturerStats(manuRes.data);
       } catch (err) {
-        console.error("Lỗi khi tải dữ liệu thống kê:", err);
+        if ((err as { response?: { status?: number } })?.response?.status === 403) setNoAccess(true);
+        else console.error("Lỗi khi tải dữ liệu thống kê:", err);
       } finally {
         setLoading(false);
       }
@@ -50,6 +52,17 @@ export default function Dashboard() {
     return (
       <AppLayout title="Tổng quan">
         <div style={{ padding: "2rem", textAlign: "center" }}>Đang tải dữ liệu tổng quan...</div>
+      </AppLayout>
+    );
+  }
+
+  if (noAccess) {
+    return (
+      <AppLayout title="Tổng quan">
+        <div style={{ padding: "2rem", textAlign: "center", color: "#475569" }}>
+          Tài khoản của bạn chưa được cấp quyền xem tổng quan.<br />
+          Hãy dùng mục <a href="/dashboard/search" style={{ color: "#2563eb" }}>Tra cứu vật tư</a> ở menu bên trái.
+        </div>
       </AppLayout>
     );
   }

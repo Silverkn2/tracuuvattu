@@ -12,7 +12,7 @@ function parseId(raw: string): number | null {
 export async function GET(request: Request, context: { params: Promise<{ id: string }> }) {
   try {
     const params = await context.params;
-    const auth = await requireUser(request);
+    const auth = await requireUser(request, ['search', 'materials', 'import']);
     if (auth.error) return auth.error;
 
     const materialId = parseId(params.id);

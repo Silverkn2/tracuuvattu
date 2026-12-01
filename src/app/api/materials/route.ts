@@ -89,7 +89,7 @@ const MAX_RANKED_CANDIDATES = 5000;
 
 export async function GET(request: Request) {
   try {
-    const auth = await requireUser(request);
+    const auth = await requireUser(request, ['search', 'materials', 'import']);
     if (auth.error) return auth.error;
 
     const url = new URL(request.url);
