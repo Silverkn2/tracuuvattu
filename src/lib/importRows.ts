@@ -1,5 +1,6 @@
 import * as xlsx from 'xlsx';
 import { normalizeText } from '@/lib/text';
+import { parseNumber } from '@/lib/number';
 
 /** Các trường hệ thống có thể ánh xạ từ Excel. */
 export const IMPORT_TEXT_FIELDS = [
@@ -29,12 +30,7 @@ export type ParseResult = {
 /** Mã vật tư dùng để so trùng (không phân biệt hoa/thường, bỏ khoảng trắng đầu/cuối). */
 export const codeKey = (code: string) => code.trim().toUpperCase();
 
-function toNumber(v: unknown): number | null | 'NaN' {
-  if (v === null || v === undefined || v === '') return null;
-  if (typeof v === 'number') return Number.isFinite(v) ? v : 'NaN';
-  const n = Number(String(v).trim());
-  return Number.isFinite(n) ? n : 'NaN';
-}
+const NUMBER_LABELS: Record<string, string> = { so_luong: 'Số lượng', don_gia: 'Đơn giá', thanh_tien: 'Thành tiền' };
 
 /** Đọc mapping {trường hệ thống: tên cột Excel}, bỏ trường lạ. */
 export function parseMapping(raw: string | null): Partial<Record<ImportField, string>> {
@@ -68,9 +64,10 @@ export function parseSheet(buffer: Buffer, sheetName: string, mapping: Partial<R
       const col = mapping[f]!;
       const v = col in src ? src[col] : null;
       if ((IMPORT_NUMBER_FIELDS as readonly string[]).includes(f)) {
-        const n = toNumber(v);
-        if (n === 'NaN') { errors.push(`${f === 'so_luong' ? 'Số lượng' : f} không phải kiểu số`); data[f] = null; }
-        else data[f] = n;
+        // D3: chấp nhận số kiểu Việt Nam ("1.234,5") khi ô Excel định dạng văn bản
+        const n = parseNumber(v);
+        if ('error' in n) { errors.push(`${NUMBER_LABELS[f] ?? f}: ${n.error}`); data[f] = null; }
+        else data[f] = n.value;
       } else {
         const s = v === null || v === undefined ? '' : String(v).trim();
         data[f] = s === '' ? null : s;

@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { normalizeText } from '@/lib/text';
+import { parseNumber } from '@/lib/number';
 
 /** Tìm vật tư theo mã (không phân biệt hoa/thường), kể cả bản ghi đã xóa mềm. */
 export async function findByCode(code: string, excludeId?: number) {
@@ -25,6 +26,12 @@ const TEXT_FIELDS = [
   'so_lo', 'so_serial', 'tinh_trang', 'ghi_chu', 'tai_lieu',
 ] as const;
 const NUMBER_FIELDS = ['so_luong', 'don_gia', 'thanh_tien'] as const;
+const NUMBER_LABELS: Record<(typeof NUMBER_FIELDS)[number], string> = {
+  so_luong: 'Số lượng', don_gia: 'Đơn giá', thanh_tien: 'Thành tiền',
+};
+
+/** Dữ liệu vật tư gửi lên không hợp lệ (route trả 400). */
+export class MaterialInputError extends Error {}
 const DATE_FIELDS = ['ngay_nhap_kho', 'han_bao_hanh'] as const;
 
 /**
@@ -43,9 +50,10 @@ export function pickMaterialInput(body: unknown): Record<string, string | number
   for (const f of NUMBER_FIELDS) {
     if (!(f in src)) continue;
     const v = src[f];
-    if (v === null || v === undefined || v === '') { out[f] = null; continue; }
-    const n = typeof v === 'number' ? v : parseFloat(String(v));
-    if (Number.isFinite(n)) out[f] = n;
+    // D3: đọc được "1.234,5"; giá trị sai định dạng bị từ chối (400) thay vì bỏ qua âm thầm
+    const n = parseNumber(typeof v === 'number' ? v : String(v));
+    if ('error' in n) throw new MaterialInputError(`${NUMBER_LABELS[f]}: ${n.error}`);
+    out[f] = n.value;
   }
   for (const f of DATE_FIELDS) {
     if (!(f in src)) continue;

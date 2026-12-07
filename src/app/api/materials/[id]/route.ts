@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/guard';
-import { pickMaterialInput, withNormalized, findByCode, isUniqueViolation } from '@/lib/materialFields';
+import { pickMaterialInput, withNormalized, findByCode, isUniqueViolation, MaterialInputError } from '@/lib/materialFields';
 
 function parseId(raw: string): number | null {
   const id = parseInt(raw);
@@ -90,6 +90,9 @@ export async function PUT(request: Request, context: { params: Promise<{ id: str
 
     return NextResponse.json(updated);
   } catch (error) {
+    if (error instanceof MaterialInputError) {
+      return NextResponse.json({ detail: error.message }, { status: 400 });
+    }
     if (isUniqueViolation(error)) {
       return NextResponse.json({ detail: 'Mã vật tư đã tồn tại' }, { status: 409 });
     }

@@ -3,7 +3,8 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/guard';
 import { normalizeText } from '@/lib/text';
-import { pickMaterialInput, withNormalized, findByCode, isUniqueViolation } from '@/lib/materialFields';
+import { pickMaterialInput, withNormalized, findByCode, isUniqueViolation, MaterialInputError } from '@/lib/materialFields';
+import { parseNumber } from '@/lib/number';
 
 const INSENSITIVE = 'insensitive' as const;
 
@@ -29,8 +30,9 @@ function buildFilterCondition(rule: unknown): Prisma.MaterialWhereInput | null {
   const raw = String(value).trim();
 
   if (def.type === 'number') {
-    const n = parseFloat(raw);
-    if (!Number.isFinite(n)) return null;
+    const parsed = parseNumber(raw);
+    if ('error' in parsed || parsed.value === null) return null;
+    const n = parsed.value;
     const ops: Record<string, Prisma.FloatNullableFilter> = {
       '=': { equals: n }, 'equals': { equals: n },
       '>': { gt: n }, '<': { lt: n }, '>=': { gte: n }, '<=': { lte: n },
@@ -214,6 +216,9 @@ export async function POST(request: Request) {
 
     return NextResponse.json(material, { status: existing ? 200 : 201 });
   } catch (error) {
+    if (error instanceof MaterialInputError) {
+      return NextResponse.json({ detail: error.message }, { status: 400 });
+    }
     if (isUniqueViolation(error)) {
       return NextResponse.json({ detail: 'Mã vật tư đã tồn tại' }, { status: 409 });
     }
